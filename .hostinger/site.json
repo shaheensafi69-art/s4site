@@ -1,0 +1,13 @@
+{
+  "build": {
+    "at": "2026-12-11T01:52:07.960816+03:30",
+    "state": "failed",
+    "uuid": "01a2620b-f8f8-728b-9a6f-8e5fda56a368"
+  },
+  "domain": "fluent-maroon-grasshopper-56.hostingersite.com",
+  "kind": "website",
+  "orderId": 1010070058,
+  "source": "upload",
+  "type": "nodejs",
+  "username": "u887810452"
+}
