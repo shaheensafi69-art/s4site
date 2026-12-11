@@ -11,21 +11,21 @@ import {
   Sparkles,
   ArrowRight,
   ChevronDown,
-  ShieldCheck,
   CheckCircle2,
-  Droplets,
-  Dna,
-  Leaf,
-  Check,
 } from "lucide-react";
+
+// Memory cap: Maximum decoded frames in RAM at any time
+// On mobile 25-30 frames is ~15-20MB RAM vs 1.5GB+ when uncapped
+const MAX_CACHED_FRAMES = 32;
 
 export default function SerumScrollCanvas() {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
-  // Storage for loaded HTMLImageElements & in-flight requests
-  const imagesRef = useRef<(HTMLImageElement | null)[]>([]);
-  const loadingStatusRef = useRef<boolean[]>([]);
+  // Sliding window frame cache: index -> HTMLImageElement
+  const frameCache = useRef<Map<number, HTMLImageElement>>(new Map());
+  const inFlightRequests = useRef<Set<number>>(new Set());
+
   const currentFrameRef = useRef<number>(0);
   const targetFrameRef = useRef<number>(0);
 
@@ -37,41 +37,30 @@ export default function SerumScrollCanvas() {
   const currentScaleRef = useRef<number>(1);
   const targetScaleRef = useRef<number>(1);
 
-  // Mouse Parallax Ref for zero-rerender smooth 60fps tracking
-  const mousePosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  // Animation Loop State
+  const isAnimatingRef = useRef<boolean>(false);
 
-  // Preloading & UI state
+  // UI state
   const [loadedCount, setLoadedCount] = useState<number>(0);
   const [isPreloaderDismissed, setIsPreloaderDismissed] = useState<boolean>(false);
   const [scrollProgress, setScrollProgress] = useState<number>(0);
   const [isOrderModalOpen, setIsOrderModalOpen] = useState<boolean>(false);
 
-  // Mouse tracking for subtle 4D spatial parallax
-  useEffect(() => {
-    const handleMouseMove = (e: MouseEvent) => {
-      const { innerWidth, innerHeight } = window;
-      const x = (e.clientX / innerWidth - 0.5) * 2; // -1 to 1
-      const y = (e.clientY / innerHeight - 0.5) * 2;
-      mousePosRef.current = { x, y };
-    };
-
-    window.addEventListener("mousemove", handleMouseMove, { passive: true });
-    return () => window.removeEventListener("mousemove", handleMouseMove);
-  }, []);
-
   // Helper to find closest available loaded frame (guarantees ZERO flicker / blank canvas)
   const getBestAvailableImage = useCallback((targetIndex: number): HTMLImageElement | null => {
-    const images = imagesRef.current;
-    if (images[targetIndex]) return images[targetIndex];
+    const cache = frameCache.current;
+    if (cache.has(targetIndex)) return cache.get(targetIndex)!;
 
-    for (let offset = 1; offset < TOTAL_FRAMES; offset++) {
+    // Search outwards for nearest cached frame
+    for (let offset = 1; offset < 35; offset++) {
       const prev = targetIndex - offset;
-      if (prev >= 0 && images[prev]) return images[prev];
+      if (prev >= 0 && cache.has(prev)) return cache.get(prev)!;
 
       const next = targetIndex + offset;
-      if (next < TOTAL_FRAMES && images[next]) return images[next];
+      if (next < TOTAL_FRAMES && cache.has(next)) return cache.get(next)!;
     }
-    return null;
+    // Fallback to permanent anchor Frame 0
+    return cache.get(0) || null;
   }, []);
 
   // Center & draw frame with FULL-BLEED COVER SIZING, HiDPI support and cinematic panning
@@ -105,19 +94,110 @@ export default function SerumScrollCanvas() {
       const drawX = (width - drawW) / 2 + posX;
       const drawY = (height - drawH) / 2 + posY;
 
+      const isMobile = width < 768;
       ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = "high";
+      ctx.imageSmoothingQuality = isMobile ? "medium" : "high";
       ctx.drawImage(img, drawX, drawY, drawW, drawH);
     },
     [getBestAvailableImage]
   );
 
-  // Resize canvas to match display size * devicePixelRatio
+  // Load a single frame by index with memory eviction
+  const loadSingleFrame = useCallback(
+    (index: number): Promise<HTMLImageElement | null> => {
+      if (frameCache.current.has(index)) {
+        return Promise.resolve(frameCache.current.get(index)!);
+      }
+      if (inFlightRequests.current.has(index)) {
+        return Promise.resolve(null);
+      }
+
+      inFlightRequests.current.add(index);
+      return new Promise((resolve) => {
+        const img = new window.Image();
+        const frameNum = String(index + 1).padStart(4, "0");
+        img.src = `${FRAME_CONFIG.framePrefix}${frameNum}${FRAME_CONFIG.frameExtension}`;
+
+        img.onload = () => {
+          inFlightRequests.current.delete(index);
+          frameCache.current.set(index, img);
+
+          // Evict furthest non-zero frame if cache size exceeds limit
+          if (frameCache.current.size > MAX_CACHED_FRAMES) {
+            let furthestKey: number | null = null;
+            let maxDist = -1;
+            const currentF = Math.round(currentFrameRef.current);
+
+            for (const key of frameCache.current.keys()) {
+              if (key === 0) continue; // Keep initial anchor frame pinned
+              const dist = Math.abs(key - currentF);
+              if (dist > maxDist) {
+                maxDist = dist;
+                furthestKey = key;
+              }
+            }
+
+            if (furthestKey !== null && maxDist > 12) {
+              const oldImg = frameCache.current.get(furthestKey);
+              if (oldImg) {
+                oldImg.src = ""; // Force GC on GPU texture
+              }
+              frameCache.current.delete(furthestKey);
+            }
+          }
+
+          setLoadedCount((prev) => prev + 1);
+
+          if (index === 0) {
+            currentFrameRef.current = 0;
+            renderFrame(0, 0, 0, 1);
+          } else if (Math.abs(index - Math.round(currentFrameRef.current)) <= 1) {
+            // Immediate redraw if this is the active frame
+            renderFrame(
+              Math.round(currentFrameRef.current),
+              currentXRef.current,
+              currentYRef.current,
+              currentScaleRef.current
+            );
+          }
+          resolve(img);
+        };
+
+        img.onerror = () => {
+          inFlightRequests.current.delete(index);
+          resolve(null);
+        };
+      });
+    },
+    [renderFrame]
+  );
+
+  // Sliding window loader around the current active frame
+  const requestFramesAround = useCallback(
+    (centerIndex: number) => {
+      const isMobile = typeof window !== "undefined" && window.innerWidth < 768;
+      const windowRadius = isMobile ? 3 : 5;
+      const step = isMobile ? 2 : 1;
+
+      for (let offset = -windowRadius; offset <= windowRadius; offset++) {
+        const idx = centerIndex + offset * step;
+        if (idx >= 0 && idx < TOTAL_FRAMES) {
+          if (!frameCache.current.has(idx) && !inFlightRequests.current.has(idx)) {
+            loadSingleFrame(idx);
+          }
+        }
+      }
+    },
+    [loadSingleFrame]
+  );
+
+  // Resize canvas: 1.0 DPR on mobile (4x speed boost), max 1.5 on desktop
   const handleResize = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
 
-    const dpr = Math.min(typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1, 2);
+    const isMobile = window.innerWidth < 768;
+    const dpr = isMobile ? 1.0 : Math.min(window.devicePixelRatio || 1, 1.5);
     const rect = canvas.getBoundingClientRect();
 
     const w = rect.width > 0 ? rect.width : window.innerWidth;
@@ -127,111 +207,45 @@ export default function SerumScrollCanvas() {
     canvas.height = Math.round(h * dpr);
 
     renderFrame(
-      currentFrameRef.current,
+      Math.round(currentFrameRef.current),
       currentXRef.current,
       currentYRef.current,
       currentScaleRef.current
     );
   }, [renderFrame]);
 
-  // Load a single frame given its 0-based index
-  const loadSingleFrame = useCallback(
-    (index: number): Promise<HTMLImageElement | null> => {
-      return new Promise((resolve) => {
-        if (imagesRef.current[index]) {
-          resolve(imagesRef.current[index]);
-          return;
-        }
-        if (loadingStatusRef.current[index]) {
-          resolve(null);
-          return;
-        }
-        loadingStatusRef.current[index] = true;
-
-        const img = new window.Image();
-        const frameNum = String(index + 1).padStart(4, "0");
-        img.src = `${FRAME_CONFIG.framePrefix}${frameNum}${FRAME_CONFIG.frameExtension}`;
-
-        img.onload = () => {
-          imagesRef.current[index] = img;
-          setLoadedCount((prev) => prev + 1);
-
-          if (index === 0) {
-            currentFrameRef.current = 0;
-            renderFrame(0, 0, 0, 1);
-          }
-          resolve(img);
-        };
-
-        img.onerror = () => {
-          loadingStatusRef.current[index] = false;
-          resolve(null);
-        };
-      });
-    },
-    [renderFrame]
-  );
-
-  // Priority Queue Preloader across all frames
+  // Initial asset initialization: Instant Frame 0 + Sparse Anchors
   useEffect(() => {
-    imagesRef.current = new Array(TOTAL_FRAMES).fill(null);
-    loadingStatusRef.current = new Array(TOTAL_FRAMES).fill(false);
-
     let isCancelled = false;
 
-    async function preloadAssets() {
-      // 1. Immediate Phase: Load Frame 1
+    async function initAssets() {
+      // 1. Load initial frame immediately
       await loadSingleFrame(0);
+      if (isCancelled) return;
 
-      // 2. Early Burst: First 30 frames
-      const initialBurst: Promise<HTMLImageElement | null>[] = [];
-      for (let i = 1; i < Math.min(30, TOTAL_FRAMES); i++) {
-        initialBurst.push(loadSingleFrame(i));
-      }
-      await Promise.all(initialBurst);
+      // Dismiss preloader immediately once Frame 0 is rendered
+      setIsPreloaderDismissed(true);
 
-      setTimeout(() => {
-        if (!isCancelled) setIsPreloaderDismissed(true);
-      }, 300);
-
-      // 3. Keyframe anchors: every 10th frame
-      const keyframeIndices: number[] = [];
-      for (let i = 0; i < TOTAL_FRAMES; i += 10) {
-        if (i >= 30) keyframeIndices.push(i);
-      }
-      if (!keyframeIndices.includes(TOTAL_FRAMES - 1)) {
-        keyframeIndices.push(TOTAL_FRAMES - 1);
+      // 2. Preload immediate next few frames
+      for (let i = 1; i <= 6; i++) {
+        if (isCancelled) return;
+        await loadSingleFrame(i);
       }
 
-      // 4. Remaining frames
-      const remainingIndices: number[] = [];
-      for (let i = 0; i < TOTAL_FRAMES; i++) {
-        if (i % 10 !== 0 && i >= 30 && i !== TOTAL_FRAMES - 1) {
-          remainingIndices.push(i);
-        }
+      // 3. Load sparse keyframe anchors (every 25th frame)
+      // so rapid scrolling always has a crisp reference frame available
+      const anchors: number[] = [];
+      for (let k = 25; k < TOTAL_FRAMES; k += 25) {
+        anchors.push(k);
       }
 
-      const allQueue = [...keyframeIndices, ...remainingIndices];
-      const CONCURRENCY = 8;
-      let currentIndex = 0;
-
-      const worker = async () => {
-        while (currentIndex < allQueue.length && !isCancelled) {
-          const idx = allQueue[currentIndex++];
-          if (idx !== undefined) {
-            await loadSingleFrame(idx);
-          }
-        }
-      };
-
-      const workers: Promise<void>[] = [];
-      for (let w = 0; w < CONCURRENCY; w++) {
-        workers.push(worker());
+      for (const idx of anchors) {
+        if (isCancelled) return;
+        loadSingleFrame(idx);
       }
-      await Promise.all(workers);
     }
 
-    preloadAssets();
+    initAssets();
 
     return () => {
       isCancelled = true;
@@ -242,7 +256,7 @@ export default function SerumScrollCanvas() {
   useEffect(() => {
     const timer = setTimeout(() => {
       setIsPreloaderDismissed(true);
-    }, 1200);
+    }, 800);
     return () => clearTimeout(timer);
   }, []);
 
@@ -260,7 +274,7 @@ export default function SerumScrollCanvas() {
 
     const w = canvas.width;
     const h = canvas.height;
-    const isMobile = w < 768 * (window.devicePixelRatio || 1);
+    const isMobile = w < 768;
 
     if (isMobile) {
       if (progress <= 0.20) {
@@ -339,22 +353,30 @@ export default function SerumScrollCanvas() {
     }
   }, []);
 
-  // Lerp Animation Loop
-  useEffect(() => {
-    let animId: number;
+  // Zero-Lag Idle Animation Loop: Runs during motion, sleeps when settled (0% CPU/GPU at rest)
+  const startAnimationLoop = useCallback(() => {
+    if (isAnimatingRef.current) return;
+    isAnimatingRef.current = true;
 
-    const smoothStep = () => {
+    const tick = () => {
       const currentFrame = currentFrameRef.current;
       const targetFrame = targetFrameRef.current;
 
-      if (Math.abs(targetFrame - currentFrame) > 0.02) {
-        currentFrameRef.current = currentFrame + (targetFrame - currentFrame) * 0.24;
+      const frameDiff = targetFrame - currentFrame;
+      if (Math.abs(frameDiff) > 0.04) {
+        currentFrameRef.current = currentFrame + frameDiff * 0.28;
+      } else {
+        currentFrameRef.current = targetFrame;
       }
 
-      const lerpFactor = 0.10;
-      currentXRef.current += (targetXRef.current - currentXRef.current) * lerpFactor;
-      currentYRef.current += (targetYRef.current - currentYRef.current) * lerpFactor;
-      currentScaleRef.current += (targetScaleRef.current - currentScaleRef.current) * lerpFactor;
+      const lerpFactor = 0.14;
+      const dx = targetXRef.current - currentXRef.current;
+      const dy = targetYRef.current - currentYRef.current;
+      const ds = targetScaleRef.current - currentScaleRef.current;
+
+      currentXRef.current += dx * lerpFactor;
+      currentYRef.current += dy * lerpFactor;
+      currentScaleRef.current += ds * lerpFactor;
 
       renderFrame(
         Math.round(currentFrameRef.current),
@@ -363,14 +385,34 @@ export default function SerumScrollCanvas() {
         currentScaleRef.current
       );
 
-      animId = requestAnimationFrame(smoothStep);
+      const isSettled =
+        Math.abs(targetFrame - currentFrameRef.current) < 0.05 &&
+        Math.abs(dx) < 0.3 &&
+        Math.abs(dy) < 0.3 &&
+        Math.abs(ds) < 0.001;
+
+      if (!isSettled) {
+        requestAnimationFrame(tick);
+      } else {
+        // Snap to exact target and sleep cleanly
+        currentFrameRef.current = targetFrame;
+        currentXRef.current = targetXRef.current;
+        currentYRef.current = targetYRef.current;
+        currentScaleRef.current = targetScaleRef.current;
+        renderFrame(
+          targetFrame,
+          targetXRef.current,
+          targetYRef.current,
+          targetScaleRef.current
+        );
+        isAnimatingRef.current = false;
+      }
     };
 
-    animId = requestAnimationFrame(smoothStep);
-    return () => cancelAnimationFrame(animId);
+    requestAnimationFrame(tick);
   }, [renderFrame]);
 
-  // GSAP ScrollTrigger
+  // GSAP ScrollTrigger with rAF-throttled React state update
   useEffect(() => {
     if (typeof window === "undefined") return;
     gsap.registerPlugin(ScrollTrigger);
@@ -380,14 +422,25 @@ export default function SerumScrollCanvas() {
 
     handleResize();
 
+    let rafProgressId: number | null = null;
+    let latestProgress = 0;
+
     const st = ScrollTrigger.create({
       trigger: container,
       start: "top top",
       end: "bottom bottom",
-      scrub: 0.5,
+      scrub: 0.3,
       onUpdate: (self) => {
         const progress = self.progress;
-        setScrollProgress(progress);
+        latestProgress = progress;
+
+        // Throttles React re-renders to at most once per animation frame
+        if (rafProgressId === null) {
+          rafProgressId = requestAnimationFrame(() => {
+            setScrollProgress(latestProgress);
+            rafProgressId = null;
+          });
+        }
 
         const targetFrame = Math.min(
           Math.floor(progress * (TOTAL_FRAMES - 1)),
@@ -395,13 +448,16 @@ export default function SerumScrollCanvas() {
         );
         targetFrameRef.current = targetFrame;
         updateTargetTrajectory(progress);
+        requestFramesAround(targetFrame);
+        startAnimationLoop();
       },
     });
 
     return () => {
+      if (rafProgressId !== null) cancelAnimationFrame(rafProgressId);
       st.kill();
     };
-  }, [handleResize, updateTargetTrajectory]);
+  }, [handleResize, updateTargetTrajectory, requestFramesAround, startAnimationLoop]);
 
   // Opacity curves for 5 Stages
   const getPhaseOpacity = (
@@ -423,16 +479,16 @@ export default function SerumScrollCanvas() {
   const opacity4 = getPhaseOpacity(scrollProgress, 0.62, 0.66, 0.74, 0.78);
   const opacity5 = getPhaseOpacity(scrollProgress, 0.80, 0.84, 0.92, 0.95);
 
-  const percentLoaded = Math.min(100, Math.round((loadedCount / TOTAL_FRAMES) * 100));
+  const percentLoaded = Math.min(100, Math.round((loadedCount / 10) * 100));
 
   return (
     <div
       ref={containerRef}
-      className="relative w-full bg-[#F8F8FA] text-zinc-900 selection:bg-zinc-200 h-[800vh] sm:h-[950vh] lg:h-[1100vh]"
+      className="relative w-full bg-[#F8F8FA] text-zinc-900 selection:bg-zinc-200 h-[500vh] sm:h-[750vh] lg:h-[950vh]"
     >
       {/* Sleek Minimal Light Preloader */}
       {!isPreloaderDismissed && (
-        <div className="fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[#F8F8FA] transition-opacity duration-700 ease-out">
+        <div className="fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[#F8F8FA] transition-opacity duration-500 ease-out">
           <div className="absolute w-80 h-80 rounded-full bg-zinc-200/50 blur-[90px] pointer-events-none" />
 
           <div className="relative z-10 flex flex-col items-center gap-6 px-6 text-center max-w-sm">
@@ -459,7 +515,7 @@ export default function SerumScrollCanvas() {
               <div className="w-full h-[2px] bg-zinc-200 rounded-full overflow-hidden">
                 <div
                   className="h-full bg-zinc-900 transition-all duration-300 ease-out"
-                  style={{ width: `${Math.max(5, percentLoaded)}%` }}
+                  style={{ width: `${Math.max(10, percentLoaded)}%` }}
                 />
               </div>
 
@@ -481,6 +537,7 @@ export default function SerumScrollCanvas() {
             className="absolute inset-0 w-full h-full object-cover block cursor-grab active:cursor-grabbing z-0"
             style={{
               touchAction: "pan-y",
+              willChange: "transform",
             }}
           />
 

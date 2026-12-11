@@ -102,12 +102,13 @@ export default function HomeWidgets() {
       })
       .catch((err) => console.warn("[HomeWidgets] Fallback to cached tiers:", err));
 
+    let lastFloating = false;
     const handleScroll = () => {
-      // Show floating bar after scrolling 600px past top
-      if (window.scrollY > 800) {
-        setShowFloatingBar(true);
-      } else {
-        setShowFloatingBar(false);
+      // Show floating bar after scrolling 800px past top
+      const isOver = window.scrollY > 800;
+      if (isOver !== lastFloating) {
+        lastFloating = isOver;
+        setShowFloatingBar(isOver);
       }
     };
     window.addEventListener("scroll", handleScroll, { passive: true });

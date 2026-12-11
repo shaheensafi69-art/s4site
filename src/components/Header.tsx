@@ -16,11 +16,12 @@ export default function Header() {
   const { totalPacksCount } = useCart();
 
   useEffect(() => {
+    let lastScrolled = false;
     const handleScroll = () => {
-      if (window.scrollY > 30) {
-        setIsScrolled(true);
-      } else {
-        setIsScrolled(false);
+      const isPast = window.scrollY > 30;
+      if (isPast !== lastScrolled) {
+        lastScrolled = isPast;
+        setIsScrolled(isPast);
       }
     };
 
