@@ -298,14 +298,26 @@ export default function ContactPage() {
                 <div className="text-[11px] font-semibold text-[#8E8E9F] uppercase tracking-wider mb-3">
                   Atelier Hours & Hubs
                 </div>
-                <div className="grid grid-cols-2 gap-3 text-xs">
-                  <div className="p-3 rounded-xl bg-white/70 border border-black/5">
-                    <span className="block font-medium text-[#1A1A1E]">Zurich Laboratory</span>
-                    <span className="text-[11px] text-[#666675]">Mon–Fri • 08:30–18:00 CET</span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  <div className="p-3.5 rounded-xl bg-white/80 border border-black/5 space-y-1">
+                    <span className="block font-bold text-[#1A1A1E]">Official UK Headquarters</span>
+                    <span className="text-[11px] text-[#444452] block font-medium">S4 HEL BEAUTY SERUMS LTD</span>
+                    <span className="text-[10px] text-[#666675] block leading-tight">
+                      2nd Floor College House, 17 King Edwards Rd, Ruislip, England, HA4 7AE
+                    </span>
+                    <span className="text-[10px] text-emerald-800 font-mono font-bold block pt-1">
+                      Co. Reg: 17066118 • Founder: Sahel Salem
+                    </span>
                   </div>
-                  <div className="p-3 rounded-xl bg-white/70 border border-black/5">
-                    <span className="block font-medium text-[#1A1A1E]">Dubai Concierge</span>
-                    <span className="text-[11px] text-[#666675]">Mon–Sat • 10:00–20:00 GST</span>
+                  <div className="p-3.5 rounded-xl bg-white/80 border border-black/5 space-y-1">
+                    <span className="block font-bold text-[#1A1A1E]">Direct UK Concierge Line</span>
+                    <span className="text-[11px] text-[#444452] block font-medium">Mon–Sat • 09:00–19:00 GMT</span>
+                    <a href="tel:+447477218671" className="text-xs font-mono font-bold text-amber-800 hover:underline block pt-1">
+                      +44 7477 218671
+                    </a>
+                    <a href="mailto:concierge@s4beauty.co.uk" className="text-[11px] text-zinc-600 hover:underline block">
+                      concierge@s4beauty.co.uk
+                    </a>
                   </div>
                 </div>
               </div>

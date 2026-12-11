@@ -303,12 +303,37 @@ export default function Footer() {
           </button>
         </div>
 
+        {/* OFFICIAL UK COMPANIES HOUSE REGISTRATION CARD */}
+        <div className="mt-8 p-5 rounded-2xl bg-white/80 border border-zinc-200/80 text-[11px] text-zinc-600 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-extrabold text-zinc-900 uppercase tracking-wider text-xs">
+                S4 HEL BEAUTY SERUMS LTD
+              </span>
+              <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 font-mono font-bold text-[10px]">
+                Co. Reg #17066118
+              </span>
+              <span className="text-zinc-400 font-mono text-[10px]">
+                (Incorporated in England &amp; Wales)
+              </span>
+            </div>
+            <p className="text-zinc-500 leading-relaxed">
+              <span className="font-semibold text-zinc-700">Registered Office:</span> 2nd Floor College House, 17 King Edwards Road, Ruislip, England, HA4 7AE • <span className="font-semibold text-zinc-700">Founder &amp; Director:</span> Sahel Salem
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 shrink-0 text-[10px] text-zinc-500 font-mono">
+            <span>SIC: 47910 (Mail Order &amp; Internet Retail)</span>
+            <span>•</span>
+            <a href="tel:+447477218671" className="text-zinc-800 font-bold hover:underline">+44 7477 218671</a>
+          </div>
+        </div>
+
         {/* BOTTOM LEGAL & COPYRIGHT BAR */}
         <div className="mt-6 pt-4 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-zinc-500">
-          <div className="flex items-center gap-2">
-            <span>© 2026 S4 Beauty Inc.</span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span>© 2026 S4 HEL BEAUTY SERUMS LTD.</span>
             <span>•</span>
-            <span>Swiss Peptide Formulation</span>
+            <span>Founder: Sahel Salem</span>
             <span>•</span>
             <span>All Rights Reserved.</span>
           </div>
